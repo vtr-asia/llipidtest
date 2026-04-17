@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>血脂決策支援 App - Launch</title>
+  <script src="https://cdn.jsdelivr.net/npm/fhirclient@2.0.0/build/fhir-client.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: linear-gradient(135deg, #0f766e, #164e63); color: white; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+    .card { background: rgba(255,255,255,0.95); color: #0f766e; padding: 40px 60px; border-radius: 20px; box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25); text-align: center; max-width: 420px; }
+    h1 { font-size: 28px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🩸 血脂決策支援 App</h1>
+    <p class="text-lg mb-8 text-teal-700">臺灣50優良 SMART on FHIR 應用程式</p>
+    <div class="animate-pulse text-teal-600 mb-6">正在連線 EHR 系統並授權...</div>
+    <button onclick="launchApp()" class="bg-teal-600 hover:bg-teal-700 text-white px-10 py-4 rounded-2xl text-xl font-medium shadow-lg transition">
+      啟動 App
+    </button>
+    <p class="text-xs text-teal-500 mt-8">Powered by SMART on FHIR • 衛福部 Sandbox</p>
+  </div>
+
+  <script>
+    function launchApp() {
+      FHIR.oauth2.authorize({
+        client_id: "my_web_app",                    // Sandbox 測試用 client_id
+        scope: "launch/patient openid fhirUser patient/*.read",
+        redirect_uri: window.location.origin + "/index.html"
+      });
+    }
+  </script>
+</body>
+</html>

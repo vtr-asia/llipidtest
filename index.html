@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>血脂決策支援 App</title>
+  <script src="https://cdn.jsdelivr.net/npm/fhirclient@2.0.0/build/fhir-client.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css">
+  <style>
+    .tail-container * { font-family: system-ui, -apple-system, sans-serif; }
+    .card-hover { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+    .card-hover:hover { transform: translateY(-4px); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1); }
+  </style>
+</head>
+<body class="tail-container bg-slate-50 min-h-screen">
+  <div class="max-w-6xl mx-auto p-6">
+    <!-- Header -->
+    <div class="flex justify-between items-center mb-8 bg-white rounded-3xl shadow p-6">
+      <div class="flex items-center gap-3">
+        <div class="w-12 h-12 bg-teal-600 text-white rounded-2xl flex items-center justify-center text-3xl">🩸</div>
+        <div>
+          <h1 class="text-3xl font-bold text-teal-700">血脂決策支援 App</h1>
+          <p class="text-teal-500 text-sm">2025 台灣血脂管理臨床路徑 • SMART on FHIR</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-4">
+        <select id="patientSelector" onchange="switchPatient()" class="bg-white border border-teal-200 rounded-2xl px-5 py-3 text-sm focus:ring-2 focus:ring-teal-500">
+          <option value="b9cab722-493d-461f-8f64-cd747710f5af">陳小明（糖尿病高風險）</option>
+          <option value="f2a9303d-5284-41d6-830e-b1c5322cef9f">林美華（中風後）</option>
+          <option value="b9c93425-e9e3-4de6-b2f1-6646102c9cdb">王大偉（CAD+糖尿病 極高風險）</option>
+        </select>
+        <div class="text-xs bg-teal-100 text-teal-700 px-4 py-2 rounded-2xl flex items-center gap-2">
+          <i class="fa-solid fa-circle-check"></i> 已連線 Sandbox
+        </div>
+      </div>
+    </div>
+
+    <div id="appContent" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Patient Info & Risk -->
+      <div class="lg:col-span-2 bg-white rounded-3xl shadow-xl p-8 card-hover">
+        <div class="flex justify-between items-start mb-6">
+          <div>
+            <h2 id="patientName" class="text-2xl font-semibold text-slate-800"></h2>
+            <p id="patientInfo" class="text-slate-500"></p>
+          </div>
+          <div id="riskBadge" class="px-6 py-2 rounded-3xl text-sm font-bold flex items-center gap-2"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-6">
+          <div class="bg-slate-50 rounded-3xl p-6">
+            <p class="text-sm text-slate-500 mb-2">最新 LDL-C</p>
+            <div class="flex items-baseline gap-2">
+              <span id="ldlValue" class="text-6xl font-bold text-teal-600"></span>
+              <span class="text-2xl text-slate-400">mg/dL</span>
+            </div>
+            <div class="mt-6 h-3 bg-slate-200 rounded-full overflow-hidden">
+              <div id="ldlProgress" class="h-3 bg-gradient-to-r from-teal-400 to-teal-600 rounded-full" style="width: 0%"></div>
+            </div>
+            <p id="targetText" class="text-xs text-slate-500 mt-2 flex justify-between"></p>
+          </div>
+
+          <div class="bg-slate-50 rounded-3xl p-6">
+            <p class="text-sm text-slate-500 mb-3">臨床決策建議</p>
+            <div id="recommendation" class="text-lg font-medium leading-tight"></div>
+          </div>
+        </div>
+
+        <!-- Lab Results -->
+        <div class="mt-8">
+          <h3 class="font-medium text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-vial"></i> 最近血脂報告</h3>
+          <table class="w-full text-sm">
+            <thead><tr class="border-b text-slate-400"><th class="text-left py-3">項目</th><th class="text-right py-3">數值</th><th class="text-right py-3">日期</th></tr></thead>
+            <tbody id="labTable" class="text-slate-700"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 衛教專區 -->
+      <div class="bg-white rounded-3xl shadow-xl p-8 flex flex-col">
+        <h3 class="font-semibold text-xl mb-6 flex items-center gap-3"><i class="fa-solid fa-book-medical text-teal-600"></i>個人化衛教</h3>
+        
+        <div id="educationContent" class="flex-1 space-y-6 overflow-auto">
+          <!-- JS 動態產生 -->
+        </div>
+
+        <div class="text-[10px] text-slate-400 mt-auto pt-6 border-t">
+          資料來源：2025 台灣血脂管理臨床路徑共識、2023 糖尿病血脂指引、2020 腦中風學會指引
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentClient;
+    const patients = {
+      "b9cab722-493d-461f-8f64-cd747710f5af": { name: "陳小明", gender: "male", birth: "1970-05-15", condition: "糖尿病" },
+      "f2a9303d-5284-41d6-830e-b1c5322cef9f": { name: "林美華", gender: "female", birth: "1958-03-20", condition: "缺血性中風" },
+      "b9c93425-e9e3-4de6-b2f1-6646102c9cdb": { name: "王大偉", gender: "male", birth: "1965-11-10", condition: "CAD + 糖尿病" }
+    };
+
+    // 風險分層演算法（2025 台灣共識）
+    function calculateRisk(conditions, ldl) {
+      const hasDiabetes = conditions.some(c => c.includes("diabetes") || c.includes("44054006"));
+      const hasStroke = conditions.some(c => c.includes("stroke") || c.includes("195958008"));
+      const hasCAD = conditions.some(c => c.includes("myocardial") || c.includes("194828000"));
+
+      if (hasCAD && hasDiabetes) return { level: "極高風險", color: "red", target: 55, desc: "目標 LDL-C <55 mg/dL 且下降 ≥50% • 建議高強度 statin + ezetimibe" };
+      if (hasStroke) return { level: "高風險（中風次級預防）", color: "orange", target: 70, desc: "目標 LDL-C <70 mg/dL • 建議加強 statin 治療" };
+      if (hasDiabetes) return { level: "高風險（糖尿病）", color: "amber", target: 100, desc: "目標 LDL-C <100 mg/dL • 建議立即中/高強度 statin" };
+      return { level: "中風險", color: "teal", target: 115, desc: "目標 LDL-C <115 mg/dL • 生活型態 + 中強度 statin" };
+    }
+
+    async function loadPatient(patientId) {
+      if (!currentClient) return;
+
+      // 強制切換病人（Demo 用）
+      currentClient.patient.id = patientId;
+
+      // 拉取資料
+      const [patientRes, condRes, obsRes] = await Promise.all([
+        currentClient.request(`Patient/${patientId}`),
+        currentClient.request(`Condition?patient=${patientId}`),
+        currentClient.request(`Observation?patient=${patientId}&code=2089-1,2085-9,2571-8&_sort=-date&_count=5`)
+      ]);
+
+      const patientInfo = patients[patientId];
+      document.getElementById("patientName").innerHTML = `${patientInfo.name} <span class="text-base font-normal text-slate-400">${patientInfo.gender === "male" ? "♂" : "♀"} ${new Date().getFullYear() - new Date(patientInfo.birth).getFullYear()}歲</span>`;
+      document.getElementById("patientInfo").innerHTML = `主要診斷：${patientInfo.condition}`;
+
+      // 最新 LDL
+      const ldlObs = obsRes.entry?.find(e => e.resource.code.coding[0].code === "2089-1")?.resource;
+      const ldl = ldlObs ? ldlObs.valueQuantity.value : 0;
+
+      const conditions = condRes.entry ? condRes.entry.map(e => e.resource.code.coding[0].display.toLowerCase()) : [];
+      const risk = calculateRisk(conditions, ldl);
+
+      // Risk badge
+      const badge = document.getElementById("riskBadge");
+      badge.innerHTML = `<i class="fa-solid fa-circle"></i> ${risk.level}`;
+      badge.className = `px-6 py-2 rounded-3xl text-sm font-bold flex items-center gap-2 bg-${risk.color}-100 text-${risk.color}-700`;
+
+      // LDL 顯示
+      document.getElementById("ldlValue").textContent = ldl;
+      const progress = Math.min(100, Math.max(0, ((risk.target - ldl) / risk.target) * 100));
+      document.getElementById("ldlProgress").style.width = `${progress}%`;
+      document.getElementById("targetText").innerHTML = `目標 <span class="font-bold">${risk.target}</span> mg/dL <span class="ml-auto">目前 ${ldl}</span>`;
+
+      // 建議
+      document.getElementById("recommendation").innerHTML = `
+        <div class="bg-gradient-to-r from-${risk.color}-500 to-${risk.color}-600 text-white p-6 rounded-3xl">
+          <i class="fa-solid fa-lightbulb text-3xl mb-3 block"></i>
+          ${risk.desc}
+        </div>`;
+
+      // 檢驗表格
+      let tableHTML = "";
+      obsRes.entry?.forEach(entry => {
+        const o = entry.resource;
+        const code = o.code.coding[0];
+        tableHTML += `<tr class="border-b last:border-none"><td class="py-4">${code.display}</td><td class="text-right py-4 font-medium">${o.valueQuantity.value} ${o.valueQuantity.unit}</td><td class="text-right py-4 text-slate-400">${o.effectiveDateTime ? o.effectiveDateTime.substring(0,10) : '—'}</td></tr>`;
+      });
+      document.getElementById("labTable").innerHTML = tableHTML || `<tr><td colspan="3" class="text-center py-8 text-slate-400">尚無血脂資料</td></tr>`;
+
+      // 衛教內容
+      renderEducation(patientInfo.condition, risk);
+    }
+
+    function renderEducation(condition, risk) {
+      const edu = document.getElementById("educationContent");
+      let html = `
+        <div class="space-y-5">
+          <div class="bg-teal-50 border border-teal-200 rounded-2xl p-5">
+            <h4 class="font-medium mb-2">💡 今日重點衛教</h4>
+            <p class="text-sm leading-relaxed">${risk.level}患者請務必將 LDL-C 控制在 <strong>${risk.target} mg/dL 以下</strong>，並定期每 3~6 個月追蹤。</p>
+          </div>
+          
+          <details class="group bg-white border rounded-2xl p-5 cursor-pointer">
+            <summary class="flex justify-between items-center font-medium"><span>🥗 飲食建議</span><i class="fa-solid fa-chevron-down group-open:rotate-180"></i></summary>
+            <ul class="text-sm mt-4 space-y-2 text-slate-600">
+              <li>✅ 地中海飲食：多蔬果、全穀、堅果、魚類</li>
+              <li>❌ 減少飽和脂肪、反式脂肪、甜食</li>
+              <li>每日膽固醇攝取 &lt; 200mg</li>
+            </ul>
+          </details>
+
+          <details class="group bg-white border rounded-2xl p-5 cursor-pointer">
+            <summary class="flex justify-between items-center font-medium"><span>🏃 運動建議</span><i class="fa-solid fa-chevron-down group-open:rotate-180"></i></summary>
+            <p class="text-sm mt-4">每週至少 150 分鐘中強度有氧 + 2 次阻力訓練。糖尿病或中風患者從散步開始，逐步增加。</p>
+          </details>
+
+          <details class="group bg-white border rounded-2xl p-5 cursor-pointer">
+            <summary class="flex justify-between items-center font-medium"><span>💊 藥物與注意事項</span><i class="fa-solid fa-chevron-down group-open:rotate-180"></i></summary>
+            <p class="text-sm mt-4">Statin 可能輕微增加新發糖尿病風險，但心血管保護效益遠大於風險。肌肉痛或肝功能異常請立即回診。</p>
+          </details>
+
+          ${condition.includes("糖尿病") ? `<div class="text-xs bg-amber-100 text-amber-700 p-4 rounded-2xl">糖尿病患者：血糖與血脂需同時控制，40歲以上幾乎建議使用 statin。</div>` : ""}
+          ${condition.includes("中風") ? `<div class="text-xs bg-orange-100 text-orange-700 p-4 rounded-2xl">中風患者：無證據顯示 LDL-C &lt;70 會增加腦出血風險，請持續治療。</div>` : ""}
+        </div>`;
+      edu.innerHTML = html;
+    }
+
+    async function initApp() {
+      currentClient = await FHIR.oauth2.ready();
+      const launchedPatientId = currentClient.patient.id;
+      
+      // 如果是真實 EHR 啟動，就用 launchedPatientId；否則預設第一個病人
+      const defaultId = launchedPatientId && patients[launchedPatientId] ? launchedPatientId : "b9cab722-493d-461f-8f64-cd747710f5af";
+      document.getElementById("patientSelector").value = defaultId;
+      await loadPatient(defaultId);
+    }
+
+    function switchPatient() {
+      const selectedId = document.getElementById("patientSelector").value;
+      loadPatient(selectedId);
+    }
+
+    // 啟動
+    window.onload = initApp;
+  </script>
+</body>
+</html>
