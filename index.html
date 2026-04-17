@@ -11,7 +11,21 @@
     .tail-container * { font-family: system-ui, -apple-system, sans-serif; }
     .card-hover { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
     .card-hover:hover { transform: translateY(-4px); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1); }
-    #debug { font-size: 10px; background:#f8fafc; border:1px solid #e2e8f0; padding:8px; border-radius:12px; max-height:120px; overflow:auto; }
+    #debug { font-size: 10px; background:#f8fafc; border:1px solid #e2e8f0; padding:8px; border-radius:12px; max-height:160px; overflow:auto; }
+
+    /* FIX #6: 預先定義 Tailwind 動態色彩 class，避免 CDN 版本掃不到動態拼接的 class */
+    .risk-red    { background-color: #fee2e2; color: #b91c1c; }
+    .risk-orange { background-color: #ffedd5; color: #c2410c; }
+    .risk-amber  { background-color: #fef3c7; color: #b45309; }
+    .risk-teal   { background-color: #ccfbf1; color: #0f766e; }
+    .rec-red    { background: linear-gradient(to right, #ef4444, #dc2626); }
+    .rec-orange { background: linear-gradient(to right, #f97316, #ea580c); }
+    .rec-amber  { background: linear-gradient(to right, #f59e0b, #d97706); }
+    .rec-teal   { background: linear-gradient(to right, #14b8a6, #0d9488); }
+    .bar-red    { background: linear-gradient(to right, #f87171, #ef4444); }
+    .bar-orange { background: linear-gradient(to right, #fb923c, #f97316); }
+    .bar-amber  { background: linear-gradient(to right, #fbbf24, #f59e0b); }
+    .bar-teal   { background: linear-gradient(to right, #2dd4bf, #14b8a6); }
   </style>
 </head>
 <body class="tail-container bg-slate-50 min-h-screen">
@@ -31,7 +45,7 @@
           <option value="f2a9303d-5284-41d6-830e-b1c5322cef9f">林美華（中風後）</option>
           <option value="b9c93425-e9e3-4de6-b2f1-6646102c9cdb">王大偉（CAD+糖尿病 極高風險）</option>
         </select>
-        <div class="text-xs bg-teal-100 text-teal-700 px-4 py-2 rounded-2xl flex items-center gap-2">
+        <div id="connStatus" class="text-xs bg-teal-100 text-teal-700 px-4 py-2 rounded-2xl flex items-center gap-2">
           <i class="fa-solid fa-circle-check"></i> 已連線 Sandbox
         </div>
       </div>
@@ -59,7 +73,7 @@
                 <span class="text-2xl text-slate-400">mg/dL</span>
               </div>
               <div class="mt-6 h-3 bg-slate-200 rounded-full overflow-hidden">
-                <div id="ldlProgress" class="h-3 bg-gradient-to-r from-teal-400 to-teal-600 rounded-full" style="width: 0%"></div>
+                <div id="ldlProgress" class="h-3 rounded-full bar-teal" style="width: 0%; transition: width 0.8s ease;"></div>
               </div>
               <p id="targetText" class="text-xs text-slate-500 mt-2 flex justify-between"></p>
             </div>
@@ -79,14 +93,14 @@
           </div>
         </div>
 
-        <!-- Debug 面板（測試時可看到錯誤） -->
+        <!-- Debug 面板 -->
         <div id="debug" class="mt-6 text-xs hidden"></div>
       </div>
 
       <!-- 衛教專區 -->
       <div class="bg-white rounded-3xl shadow-xl p-8 flex flex-col">
         <h3 class="font-semibold text-xl mb-6 flex items-center gap-3"><i class="fa-solid fa-book-medical text-teal-600"></i>個人化衛教</h3>
-        <div id="educationContent" class="flex-1 space-y-6 overflow-auto"></div>
+        <div id="educationContent" class="flex-1 space-y-4 overflow-auto"></div>
         <div class="text-[10px] text-slate-400 mt-auto pt-6 border-t">
           資料來源：2025 台灣血脂管理臨床路徑共識、2023 糖尿病血脂指引、2020 腦中風學會指引
         </div>
@@ -96,117 +110,394 @@
 
   <script>
     let currentClient;
+
     const knownPatients = {
-      "b9cab722-493d-461f-8f64-cd747710f5af": { name: "陳小明", gender: "male", birth: "1970-05-15", condition: "糖尿病" },
+      "b9cab722-493d-461f-8f64-cd747710f5af": { name: "陳小明", gender: "male",   birth: "1970-05-15", condition: "糖尿病" },
       "f2a9303d-5284-41d6-830e-b1c5322cef9f": { name: "林美華", gender: "female", birth: "1958-03-20", condition: "缺血性中風" },
-      "b9c93425-e9e3-4de6-b2f1-6646102c9cdb": { name: "王大偉", gender: "male", birth: "1965-11-10", condition: "CAD + 糖尿病" }
+      "b9c93425-e9e3-4de6-b2f1-6646102c9cdb": { name: "王大偉", gender: "male",   birth: "1965-11-10", condition: "CAD + 糖尿病" }
     };
 
-    function logDebug(msg) { 
-      const d = document.getElementById("debug"); 
-      d.classList.remove("hidden"); 
-      d.innerHTML += `<div>${new Date().toLocaleTimeString()}: ${msg}</div>`; 
-      console.log(msg); 
+    // LOINC codes: LDL-C(2089-1), HDL-C(2085-9), TG(2571-8), TC(2093-3)
+    const LOINC_CODES = ["2089-1", "2085-9", "2571-8", "2093-3"];
+    const LOINC_LABELS = {
+      "2089-1": "LDL 膽固醇",
+      "2085-9": "HDL 膽固醇",
+      "2571-8": "三酸甘油酯",
+      "2093-3": "總膽固醇"
+    };
+
+    // ── Debug helper ──────────────────────────────────────────
+    function logDebug(msg) {
+      const d = document.getElementById("debug");
+      d.classList.remove("hidden");
+      d.innerHTML += `<div>${new Date().toLocaleTimeString()}: ${msg}</div>`;
+      d.scrollTop = d.scrollHeight;
+      console.log(msg);
     }
 
-    function calculateRisk(conditions, ldl) {
-      const hasDiabetes = conditions.some(c => /diabetes|44054006/i.test(c));
-      const hasStroke = conditions.some(c => /stroke|195958008/i.test(c));
-      const hasCAD = conditions.some(c => /myocardial|194828000/i.test(c));
+    // ── Risk calculation ──────────────────────────────────────
+    function calculateRisk(conditionCodes, conditionTexts) {
+      const allText = [...conditionCodes, ...conditionTexts].join(" ").toLowerCase();
+      const hasDiabetes = /diabetes|44054006|e11|e10|糖尿病/.test(allText);
+      const hasStroke   = /stroke|195958008|i63|i64|中風|腦梗/.test(allText);
+      const hasCAD      = /myocardial|coronary|194828000|i21|i22|i25|冠心病|心肌梗/.test(allText);
 
-      if (hasCAD && hasDiabetes) return { level: "極高風險", color: "red", target: 55, desc: "目標 LDL-C <55 mg/dL 且下降 ≥50% • 建議高強度 statin + ezetimibe" };
-      if (hasStroke) return { level: "高風險（中風次級預防）", color: "orange", target: 70, desc: "目標 LDL-C <70 mg/dL • 建議加強 statin 治療" };
-      if (hasDiabetes) return { level: "高風險（糖尿病）", color: "amber", target: 100, desc: "目標 LDL-C <100 mg/dL • 建議立即中/高強度 statin" };
-      return { level: "中風險", color: "teal", target: 115, desc: "目標 LDL-C <115 mg/dL • 生活型態 + 中強度 statin" };
+      if (hasCAD && hasDiabetes)
+        return { level: "極高風險", color: "red",    target: 55,  desc: "目標 LDL-C &lt;55 mg/dL 且下降 ≥50%・建議高強度 statin + ezetimibe" };
+      if (hasStroke)
+        return { level: "高風險（中風次級預防）", color: "orange", target: 70,  desc: "目標 LDL-C &lt;70 mg/dL・建議加強 statin 治療" };
+      if (hasDiabetes)
+        return { level: "高風險（糖尿病）",       color: "amber",  target: 100, desc: "目標 LDL-C &lt;100 mg/dL・建議立即中/高強度 statin" };
+      return   { level: "中風險",                 color: "teal",  target: 115, desc: "目標 LDL-C &lt;115 mg/dL・生活型態調整 + 中強度 statin" };
     }
 
-    async function loadPatient(patientId) {
-      if (!currentClient || !patientId) {
-        logDebug("❌ 無病人ID");
-        return;
+    // ── Safe coding getter ────────────────────────────────────
+    function getCoding(resource) {
+      return resource?.code?.coding?.[0] || {};
+    }
+
+    // ── Parse Observation value ───────────────────────────────
+    function getObsValue(resource) {
+      if (resource.valueQuantity) return resource.valueQuantity;
+      if (resource.component) {
+        const comp = resource.component.find(c => c.valueQuantity);
+        return comp?.valueQuantity;
       }
+      return null;
+    }
+
+    // ── Build FHIR Observation query with fallbacks ───────────
+    // FIX #2: Try LOINC system prefix, then bare code, then category
+    async function fetchObservations(patientId) {
+      // Strategy 1: system|code format (correct per FHIR spec)
+      const coded = LOINC_CODES.map(c => `http://loinc.org|${c}`).join(",");
+      const urls = [
+        `Observation?patient=${patientId}&code=${coded}&_sort=-date&_count=10`,
+        `Observation?patient=${patientId}&code=${LOINC_CODES.join(",")}&_sort=-date&_count=10`,
+        `Observation?patient=${patientId}&category=laboratory&_sort=-date&_count=20`,
+        `Observation?patient=${patientId}&_sort=-date&_count=30`
+      ];
+
+      for (const url of urls) {
+        try {
+          logDebug(`🔍 嘗試 Observation query: ${url}`);
+          const res = await currentClient.request(url);
+          const entries = res.entry || [];
+          if (entries.length > 0) {
+            logDebug(`✅ 查到 ${entries.length} 筆 Observation`);
+            return entries;
+          }
+          logDebug(`⚠️ 此 query 回傳 0 筆，改用下一個策略`);
+        } catch (err) {
+          logDebug(`⚠️ query 失敗: ${err.message}`);
+        }
+      }
+      return [];
+    }
+
+    // ── Load patient data ─────────────────────────────────────
+    async function loadPatient(patientId) {
+      if (!currentClient || !patientId) { logDebug("❌ 無 client 或 patientId"); return; }
 
       document.getElementById("loading").classList.remove("hidden");
+      document.getElementById("loading").textContent = "🔄 正在從 Sandbox 取得病人資料...";
       document.getElementById("mainPanel").classList.add("hidden");
 
       try {
-        const [patientRes, condRes, obsRes] = await Promise.all([
-          currentClient.request(`Patient/${patientId}`),
-          currentClient.request(`Condition?patient=${patientId}&_count=10`),
-          currentClient.request(`Observation?patient=${patientId}&code=2089-1,2085-9,2571-8&_sort=-date&_count=5`)
-        ]);
+        // FIX #3: 分開請求，避免單一 Promise.all 全部失敗
+        let patientRes = null, condEntries = [], obsEntries = [];
 
+        // -- Patient
+        try {
+          patientRes = await currentClient.request(`Patient/${patientId}`);
+          logDebug(`✅ Patient 取得: ${patientRes.id}`);
+        } catch (e) { logDebug(`⚠️ Patient fetch 失敗，改用 knownPatients: ${e.message}`); }
+
+        // -- Conditions
+        try {
+          const condRes = await currentClient.request(`Condition?patient=${patientId}&_count=20`);
+          condEntries = condRes.entry || [];
+          logDebug(`✅ Condition 取得 ${condEntries.length} 筆`);
+        } catch (e) { logDebug(`⚠️ Condition fetch 失敗: ${e.message}`); }
+
+        // -- Observations (with fallback strategies)
+        obsEntries = await fetchObservations(patientId);
+
+        // ── 顯示病人基本資料 ──
         const info = knownPatients[patientId];
-        document.getElementById("patientName").innerHTML = `${info.name} <span class="text-base font-normal text-slate-400">${info.gender === "male" ? "♂" : "♀"} ${new Date().getFullYear() - new Date(info.birth).getFullYear()}歲</span>`;
+        const nameFromFHIR = patientRes?.name?.[0];
+        const displayName = nameFromFHIR
+          ? (nameFromFHIR.text || `${nameFromFHIR.family || ""}${(nameFromFHIR.given || []).join("")}`)
+          : info.name;
+        const genderIcon = (patientRes?.gender || info.gender) === "male" ? "♂" : "♀";
+        const birthStr   = patientRes?.birthDate || info.birth;
+        const age        = birthStr ? (new Date().getFullYear() - new Date(birthStr).getFullYear()) : "?";
+
+        document.getElementById("patientName").innerHTML =
+          `${displayName} <span class="text-base font-normal text-slate-400">${genderIcon} ${age}歲</span>`;
         document.getElementById("patientInfo").innerHTML = `主要診斷：${info.condition}`;
 
-        const ldlObs = obsRes.entry?.find(e => e.resource.code.coding[0].code === "2089-1")?.resource;
-        const ldl = ldlObs ? ldlObs.valueQuantity.value : 0;
+        // ── 解析 Conditions ──
+        const conditionCodes = condEntries.map(e => {
+          const coding = getCoding(e.resource);
+          return `${coding.system || ""} ${coding.code || ""}`;
+        });
+        const conditionTexts = condEntries.map(e => {
+          const coding = getCoding(e.resource);
+          return `${coding.display || ""} ${e.resource.code?.text || ""}`;
+        });
 
-        const conditions = condRes.entry ? condRes.entry.map(e => e.resource.code.coding[0].display) : [];
-        const risk = calculateRisk(conditions, ldl);
+        // FIX: 若 FHIR condition 查不到，用 knownPatients condition fallback
+        const fallbackConditionText = conditionCodes.length === 0 ? [info.condition] : [];
+        const risk = calculateRisk(
+          [...conditionCodes, ...fallbackConditionText],
+          [...conditionTexts, ...fallbackConditionText]
+        );
 
-        // Risk badge
+        // ── 解析 Observations ──
+        // 找 LDL
+        let ldl = 0;
+        const ldlEntry = obsEntries.find(e => {
+          const coding = getCoding(e.resource);
+          return coding.code === "2089-1" ||
+                 (coding.display || "").toLowerCase().includes("ldl") ||
+                 (e.resource.code?.text || "").toLowerCase().includes("ldl");
+        });
+        if (ldlEntry) {
+          const vq = getObsValue(ldlEntry.resource);
+          ldl = vq?.value ?? 0;
+          logDebug(`✅ LDL-C = ${ldl} ${vq?.unit || ""}`);
+        } else {
+          logDebug("⚠️ 找不到 LDL-C observation");
+        }
+
+        // ── Risk badge ──
         const badge = document.getElementById("riskBadge");
         badge.innerHTML = `<i class="fa-solid fa-circle"></i> ${risk.level}`;
-        badge.className = `px-6 py-2 rounded-3xl text-sm font-bold flex items-center gap-2 bg-${risk.color}-100 text-${risk.color}-700`;
+        badge.className = `px-6 py-2 rounded-3xl text-sm font-bold flex items-center gap-2 risk-${risk.color}`;
 
-        // LDL
-        document.getElementById("ldlValue").textContent = ldl || "—";
-        const progress = ldl > 0 ? Math.max(0, Math.min(100, ((risk.target - ldl) / risk.target) * 100)) : 0;
-        document.getElementById("ldlProgress").style.width = `${progress}%`;
-        document.getElementById("targetText").innerHTML = `目標 <span class="font-bold">${risk.target}</span> mg/dL <span class="ml-auto">目前 ${ldl}</span>`;
+        // ── LDL display ──
+        document.getElementById("ldlValue").textContent = ldl > 0 ? ldl : "—";
+        const pct = ldl > 0 ? Math.max(5, Math.min(100, (ldl / (risk.target * 2)) * 100)) : 0;
+        const ldlBar = document.getElementById("ldlProgress");
+        ldlBar.className = `h-3 rounded-full bar-${risk.color}`;
+        setTimeout(() => { ldlBar.style.width = `${pct}%`; }, 100);
+        document.getElementById("targetText").innerHTML =
+          `<span>目標 <strong>${risk.target}</strong> mg/dL</span><span>目前 ${ldl > 0 ? ldl : "未知"}</span>`;
 
-        // 建議
+        // ── 建議卡 ──
+        const atTarget = ldl > 0 && ldl <= risk.target;
         document.getElementById("recommendation").innerHTML = `
-          <div class="bg-gradient-to-r from-${risk.color}-500 to-${risk.color}-600 text-white p-6 rounded-3xl">
-            <i class="fa-solid fa-lightbulb text-3xl mb-3 block"></i>${risk.desc}
+          <div class="rec-${risk.color} text-white p-5 rounded-3xl text-sm leading-relaxed">
+            <i class="fa-solid fa-lightbulb text-2xl mb-2 block"></i>
+            ${risk.desc}
+            ${atTarget ? '<div class="mt-2 bg-white/20 rounded-2xl px-3 py-1 text-xs">✅ 已達標！持續監測</div>' : ''}
           </div>`;
 
-        // 表格
+        // ── 血脂表格 ──
         let html = "";
-        obsRes.entry?.forEach(e => {
-          const o = e.resource;
-          html += `<tr class="border-b last:border-none"><td class="py-4">${o.code.coding[0].display}</td><td class="text-right py-4 font-medium">${o.valueQuantity.value} ${o.valueQuantity.unit}</td><td class="text-right py-4 text-slate-400">${o.effectiveDateTime?.substring(0,10) || '—'}</td></tr>`;
+        // 優先顯示已知 LOINC 血脂項目，再補其他
+        const lipidCodes = new Set(LOINC_CODES);
+        const lipidEntries = obsEntries.filter(e => {
+          const coding = getCoding(e.resource);
+          return lipidCodes.has(coding.code) ||
+                 /ldl|hdl|triglyc|cholesterol|血脂|膽固醇|甘油/i.test(`${coding.display || ""} ${e.resource.code?.text || ""}`);
         });
-        document.getElementById("labTable").innerHTML = html || `<tr><td colspan="3" class="text-center py-8 text-slate-400">尚無血脂資料</td></tr>`;
+        const displayEntries = lipidEntries.length > 0 ? lipidEntries : obsEntries.slice(0, 10);
 
-        // 衛教
-        renderEducation(info.condition, risk);
+        displayEntries.forEach(e => {
+          const o = e.resource;
+          const coding = getCoding(o);
+          const label  = LOINC_LABELS[coding.code] || coding.display || o.code?.text || coding.code || "—";
+          const vq     = getObsValue(o);
+          const val    = vq ? `${vq.value} ${vq.unit || ""}` : "—";
+          const date   = (o.effectiveDateTime || o.issued || "").substring(0, 10) || "—";
+          html += `<tr class="border-b last:border-none">
+            <td class="py-3">${label}</td>
+            <td class="text-right py-3 font-medium">${val}</td>
+            <td class="text-right py-3 text-slate-400">${date}</td>
+          </tr>`;
+        });
+        document.getElementById("labTable").innerHTML =
+          html || `<tr><td colspan="3" class="text-center py-8 text-slate-400">尚無血脂資料</td></tr>`;
+
+        // ── 衛教 ──
+        renderEducation(info.condition, risk, ldl);
 
         document.getElementById("loading").classList.add("hidden");
         document.getElementById("mainPanel").classList.remove("hidden");
-        logDebug("✅ 病人資料載入成功");
+        logDebug("✅ 全部載入完成");
 
       } catch (err) {
         logDebug(`❌ 資料載入失敗: ${err.message}`);
-        document.getElementById("loading").innerHTML = `<div class="text-red-500">無法取得病人資料<br><small>${err.message}</small></div>`;
+        document.getElementById("loading").innerHTML = `
+          <div class="text-red-500 text-center py-8">
+            <i class="fa-solid fa-triangle-exclamation text-3xl mb-3 block"></i>
+            無法取得病人資料<br>
+            <small class="text-slate-400">${err.message}</small>
+          </div>`;
       }
     }
 
-    function renderEducation(condition, risk) { /* 與之前完全相同（省略以節省篇幅）*/ 
-      // ...（直接複製您之前 index.html 裡的 renderEducation 函式即可）
+    // ── FIX #1: 完整的 renderEducation ───────────────────────
+    function renderEducation(condition, risk, ldl) {
       const edu = document.getElementById("educationContent");
-      // 這裡貼上您原本的 renderEducation 完整程式碼
+
+      const cards = [];
+
+      // 目標說明
+      cards.push({
+        icon: "fa-bullseye",
+        color: "teal",
+        title: "您的 LDL 目標",
+        body: `根據您的病史（${condition}），建議將 LDL-C 控制在 <strong>${risk.target} mg/dL</strong> 以下。
+               ${ldl > 0 && ldl > risk.target
+                 ? `目前 ${ldl} mg/dL，<span class="text-red-500 font-bold">尚未達標，請與醫師討論調整治療計畫</span>。`
+                 : ldl > 0
+                 ? `目前 ${ldl} mg/dL，✅ 已達標，請持續維持！`
+                 : "請安排抽血追蹤最新數值。"}`
+      });
+
+      // 飲食建議
+      cards.push({
+        icon: "fa-utensils",
+        color: "green",
+        title: "飲食調整",
+        body: `<ul class="list-disc list-inside space-y-1 text-sm">
+          <li>減少飽和脂肪（紅肉、奶油、椰子油）</li>
+          <li>避免反式脂肪（加工食品、速食）</li>
+          <li>增加膳食纖維（燕麥、豆類、蔬果）</li>
+          <li>每週 2 次深海魚（富含 Omega-3）</li>
+          ${condition.includes("糖尿病") ? "<li>嚴格控制精製糖與白米飯攝取</li>" : ""}
+        </ul>`
+      });
+
+      // 運動建議
+      cards.push({
+        icon: "fa-person-running",
+        color: "blue",
+        title: "運動建議",
+        body: `每週至少 <strong>150 分鐘</strong>中等強度有氧運動（快走、游泳、騎車）。
+               ${condition.includes("中風") ? "中風後建議由物理治療師評估後漸進式增加活動量。" : ""}
+               ${condition.includes("CAD") ? "冠心病患者運動前請與醫師確認安全強度。" : ""}`
+      });
+
+      // 用藥衛教
+      if (risk.color === "red" || risk.color === "orange") {
+        cards.push({
+          icon: "fa-pills",
+          color: "purple",
+          title: "藥物治療提醒",
+          body: `您屬於 <strong>${risk.level}</strong>，通常需要 <strong>高強度 statin</strong>（如 rosuvastatin 20-40mg 或 atorvastatin 40-80mg）。
+                 ${risk.color === "red" ? "可能需要加上 ezetimibe 或 PCSK9 抑制劑才能達標。" : ""}
+                 請規律服藥，勿自行停藥。肌肉酸痛或肝指數異常時請回診。`
+        });
+      }
+
+      // 追蹤建議
+      cards.push({
+        icon: "fa-calendar-check",
+        color: "amber",
+        title: "回診追蹤",
+        body: `開始或調整 statin 後 <strong>4-12 週</strong>應抽血追蹤。
+               穩定達標後每 <strong>3-6 個月</strong>追蹤一次。
+               同時監測：肝功能（ALT）、肌酸激酶（CK）。`
+      });
+
+      const colorMap = {
+        teal: "bg-teal-50 border-teal-200 text-teal-700",
+        green: "bg-green-50 border-green-200 text-green-700",
+        blue: "bg-blue-50 border-blue-200 text-blue-700",
+        purple: "bg-purple-50 border-purple-200 text-purple-700",
+        amber: "bg-amber-50 border-amber-200 text-amber-700"
+      };
+
+      edu.innerHTML = cards.map(c => `
+        <div class="border rounded-2xl p-4 ${colorMap[c.color] || colorMap.teal}">
+          <div class="font-semibold mb-2 flex items-center gap-2">
+            <i class="fa-solid ${c.icon}"></i>${c.title}
+          </div>
+          <div class="text-sm leading-relaxed">${c.body}</div>
+        </div>
+      `).join("");
     }
 
+    // ── OAuth2 init ───────────────────────────────────────────
     async function initApp() {
       try {
+        logDebug("🔄 FHIR.oauth2.ready() 開始...");
         currentClient = await FHIR.oauth2.ready();
         logDebug("✅ SMART OAuth2 ready");
 
-        let pid = currentClient.patient?.id;
+        // FIX #5: 更完整的 patient ID 取得邏輯
+        let pid = currentClient.patient?.id
+               || currentClient.state?.tokenResponse?.patient
+               || currentClient.state?.patient;
+
         logDebug(`從 EHR 取得的 Patient ID: ${pid || "未提供"}`);
 
         if (!pid || !knownPatients[pid]) {
-          pid = "b9cab722-493d-461f-8f64-cd747710f5af"; // 預設第一個病人
-          logDebug("使用 Demo Patient 1");
+          if (pid) logDebug(`⚠️ Patient ID "${pid}" 不在 knownPatients，使用 FHIR 直接查詢`);
+          pid = pid || "b9cab722-493d-461f-8f64-cd747710f5af";
+          if (!knownPatients[pid]) {
+            // 若是真實 EHR 病人，動態加入 knownPatients
+            try {
+              const pt = await currentClient.request(`Patient/${pid}`);
+              const nameObj = pt.name?.[0];
+              knownPatients[pid] = {
+                name: nameObj?.text || nameObj?.family || pid,
+                gender: pt.gender || "unknown",
+                birth: pt.birthDate || "1970-01-01",
+                condition: "（由 EHR 取得）"
+              };
+              // 加到 selector
+              const sel = document.getElementById("patientSelector");
+              const opt = document.createElement("option");
+              opt.value = pid;
+              opt.textContent = knownPatients[pid].name;
+              sel.appendChild(opt);
+              logDebug(`✅ 動態載入 EHR 病人: ${knownPatients[pid].name}`);
+            } catch(e) {
+              logDebug(`⚠️ 無法載入 EHR 病人 ${pid}: ${e.message}`);
+              knownPatients[pid] = { name: pid, gender: "unknown", birth: "1970-01-01", condition: "未知" };
+            }
+          }
         }
 
         document.getElementById("patientSelector").value = pid;
         await loadPatient(pid);
+
       } catch (e) {
         logDebug(`❌ OAuth2 ready 失敗: ${e.message}`);
+        // FIX #5: OAuth 失敗時仍顯示 Demo 模式
+        document.getElementById("connStatus").className =
+          "text-xs bg-yellow-100 text-yellow-700 px-4 py-2 rounded-2xl flex items-center gap-2";
+        document.getElementById("connStatus").innerHTML =
+          '<i class="fa-solid fa-triangle-exclamation"></i> Demo 模式';
+
+        // 嘗試直接 Bearer Token 連線（sandbox without OAuth）
+        try {
+          logDebug("🔄 嘗試直接 FHIR 連線（sandbox 模式）...");
+          const issUrl = new URLSearchParams(window.location.search).get("iss");
+          if (issUrl) {
+            currentClient = { 
+              request: async (path) => {
+                const url = `${issUrl.replace(/\/$/, "")}/${path}`;
+                logDebug(`📡 直接 GET: ${url}`);
+                const resp = await fetch(url, { headers: { "Accept": "application/fhir+json" } });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                return resp.json();
+              }
+            };
+            logDebug("✅ 直接 FHIR 連線模式啟動");
+          }
+        } catch(e2) {
+          logDebug(`⚠️ 直接連線失敗: ${e2.message}`);
+        }
+
+        const pid = "b9cab722-493d-461f-8f64-cd747710f5af";
+        document.getElementById("patientSelector").value = pid;
+        await loadPatient(pid);
       }
     }
 
